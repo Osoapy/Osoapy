@@ -1,35 +1,61 @@
-name: Atualizar Idade no README
+name: Atualizar idade no README
 
 on:
   schedule:
-    - cron: '0 0 * * *' # Executa todos os dias à meia-noite UTC
+    - cron: '0 3 * * *' # todo dia às 00:00 de Brasília (03:00 UTC)
+  workflow_dispatch: # permite rodar manualmente pela aba Actions
+
+permissions:
+  contents: write # para dar push no README
+  actions: write # para manter o agendamento ativo
 
 jobs:
-  update-readme:
+  update-age:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v3
-        with:
-          token: ${{ secrets.GH_TOKEN }}
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Configurar Python
-        uses: actions/setup-python@v2
-        with:
-          python-version: '3.x'
+      - name: Calcular idade e atualizar README
+        env:
+          BIRTH_DATE: '2005-10-23'
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from datetime import date, datetime, timedelta, timezone
 
-      - name: Rodar script de atualização de idade
-        run: |
-          python atualizar_idade.py
+          birth = date.fromisoformat(os.environ["BIRTH_DATE"])
+          today = datetime.now(timezone(timedelta(hours=-3))).date()  # horário de Brasília
+          age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
 
-      - name: Configurar Git para push
+          with open("README.md", encoding="utf-8") as f:
+              content = f.read()
+          new = re.sub(r"I'm\+\d+\+years\+old", f"I'm+{age}+years+old", content)
+
+          if new != content:
+              with open("README.md", "w", encoding="utf-8") as f:
+                  f.write(new)
+              print(f"Idade atualizada para {age}")
+          else:
+              print(f"Idade já está correta ({age})")
+          PY
+
+      - name: Commit e push (só se mudou)
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          
-      - name: Commit e Push com GitHub Token
-        run: |
+          if git diff --quiet README.md; then
+            echo "Nada para commitar."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add README.md
-          git commit -m "Atualiza idade no README"
-          git push origin HEAD:main
+          git commit -m "chore: atualiza idade no README 🎂"
+          git push
+
+      # O GitHub desativa workflows agendados depois de 60 dias sem atividade no repo.
+      # Como a idade só muda uma vez por ano, reativamos o workflow a cada execução.
+      - name: Manter agendamento ativo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-age.yml/enable" || true
